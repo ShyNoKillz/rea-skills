@@ -16,6 +16,7 @@ if [ -f .github/scripts/make-rea-plugin-claude-ai-compatible.sh ]; then
 fi
 git add -u
 git add .claude-plugin
+bash .github/scripts/set-version.sh plugins/rea
 
 npx -y @anthropic-ai/claude-code@latest plugin validate .
 
