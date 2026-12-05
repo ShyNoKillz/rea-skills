@@ -1,0 +1,24 @@
+name: Sync upstream
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency: sync-upstream
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - run: bash .github/scripts/sync-upstream.sh morluto/rea
+      # GitHub switches off schedules after 60 quiet days; re-enabling resets that clock.
+      - run: gh workflow enable sync-upstream.yml --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -10,11 +10,7 @@
     {
       "name": "rea",
       "description": "Reverse engineer anything with agents, from app behavior down to native binaries.",
-      "source": {
-        "source": "npm",
-        "package": "rea-agents",
-        "version": "7.0.0"
-      },
+      "source": "./plugins/rea",
       "category": "development"
     }
   ]

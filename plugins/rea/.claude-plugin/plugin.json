@@ -18,10 +18,11 @@
   "skills": "./skills",
   "mcpServers": {
     "rea": {
-      "command": "node",
+      "command": "npx",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
-        "7.0.0"
+        "-y",
+        "rea-agents@7.0.0",
+        "mcp"
       ]
     }
   },
