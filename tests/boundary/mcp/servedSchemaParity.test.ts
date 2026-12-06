@@ -745,11 +745,13 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_vsix_package path",
   "inspect_yara_matches path",
   "inspect_yara_matches rule_paths.[]",
+  "inventory_managed_features path",
   "open_binary path",
   "open_binary snapshot_path",
   "recover_javascript_sources additional_paths.[]",
   "recover_javascript_sources output_directory",
   "recover_javascript_sources path",
+  "recover_protobuf_descriptors path",
 ] as const;
 
 it("derives violations for root, nested and array path fields", async () => {
