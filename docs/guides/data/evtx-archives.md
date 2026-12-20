@@ -5,8 +5,10 @@ Event Log (`.evtx`) file and lists its records. It never contacts a live Event
 Log service, boots the source system, or executes event-provided content.
 
 `rea inspect-artifact ./capture.data` recognizes the complete `ElfFile` signature
-and recommends `inspect_evtx_archive`, regardless of the filename. Recognition
-names the format; the dedicated reader reports malformed or incomplete structure.
+and recommends `inspect_evtx_archive`, regardless of the filename. A file of 4 to
+7 bytes that ends inside the signature, starting `ElfF`, is also recognized.
+Recognition names the format; the dedicated reader reports malformed or
+incomplete structure.
 
 ## What this version reads
 
@@ -53,6 +55,19 @@ and the count that reached it; `source_coverage.xml_projection_limit` says
 whether the ceiling refused any listed record. Handling the ceiling is the
 record's own `Data` shape, not `max_records`, which pages records rather than
 bounding one record's nodes.
+
+## Match a record across pages and copies
+
+Use `event_id` to match the same record in overlapping pages of one
+snapshot. REA derives this identifier from the archive digest and record
+location. Copying the same bytes to another path preserves it. Adding a
+record changes the archive digest, so a record at the same location in the
+new snapshot can have a different `event_id` even if its own bytes match.
+
+For example, a one-record log and a two-record log can both begin with
+`event_record_id: "1"`. Keep the snapshot identity with that header number.
+For the provider's event type, look for `xml_event_id` and `provider_name`.
+Both can be `null` even when REA assigned an `event_id`.
 
 ## Page through the records
 
@@ -153,7 +168,8 @@ coverage partial. An incomplete final chunk is also reported and skipped.
 
 A file without the `ElfFile` signature is reported as `not-an-evtx-file`. If
 the signature is present and the file ends before the 128-byte header, the
-diagnostic is `truncated-header`. A complete header with an invalid block size
+diagnostic is `truncated-header`. A file of 4 to 7 bytes that ends inside the
+signature gets the same diagnostic. A complete header with an invalid block size
 is reported as `invalid-header`. A chunk that does not start with `ElfChnk` is
 skipped with `invalid-chunk`, and its neighbours are still read.
 

@@ -80,6 +80,25 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url(unicode_url)["status"], "ok")
             self.assertEqual(probe.call_args.args[0].full_url, reply.url)
 
+    def test_embedded_url_tabs_and_newlines_share_the_browser_target(self):
+        target = "https://example.org/guide?part=1"
+        wrapped = "htt\nps://example.org/gu\tide?pa\rrt=1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "guide.html").write_text(
+                '<a href="htt&#10;ps://example.org/gu&#9;ide?pa&#13;rt=1">Wrapped</a>'
+                '<a href="https://example.org/gu&#9;ide?part=1">Tabbed</a>'
+                f'<a href="{target}">Plain</a>'
+                '<a href="https://example.org/gu%09ide">Encoded</a>'
+            )
+            links = AUDIT.external_links(root).links
+        self.assertEqual(list(links), [target, "https://example.org/gu%09ide"])
+        self.assertEqual({reference.url for reference in links[target]}, {
+            target, wrapped, "https://example.org/gu\tide?part=1",
+        })
+
     def test_inline_svg_presentation_urls_reach_verification_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -107,6 +126,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             (public / "map.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">'
                 '<image xlink:href="//cdn.example/map.png"/><a href="https://example.org/help"/>'
+                '<style type="text/plain">a { fill: url(https://example.org/plain.svg) }</style>'
                 '<style>.map { fill: url(https://example.org/colors.svg#blue) }</style>'
                 '<rect fill="url(#local)"/><text>https://example.org/ignored</text></svg>')
             discovered = AUDIT.external_links(root)
@@ -295,21 +315,47 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(AUDIT.probe_url("https://github.com/morluto/rea")["status"], "ok")
         lookup.assert_called_once_with("repos/morluto/rea")
 
+    def test_github_object_routes_require_object_responses(self):
+        for route in ("", "/issues/7", "/pull/7", "/commit/abcd", "/releases/latest", "/releases/tag/v1"):
+            for payload in (None, [], "unavailable"):
+                with self.subTest(route=route, payload=payload), patch.object(AUDIT, "github_api", return_value=payload):
+                    report = AUDIT.probe_url("https://github.com/example/project" + route)
+                    self.assertEqual(report["status"], "unknown")
+        with patch.object(AUDIT, "github_api", return_value=[]):
+            sha = "a" * 40
+            self.assertEqual(AUDIT.probe_url(f"https://github.com/example/project/tree/{sha}")["status"], "ok")
+
     def test_repository_urls_keep_the_repository_lookup(self):
         sha = "a" * 40
-        for value, endpoint in (
-            ("https://github.com/morluto/rea", "repos/morluto/rea"),
-            ("https://github.com/admin/example", "repos/admin/example"),
+        for value, endpoint, response in (
+            ("https://github.com/morluto/rea", "repos/morluto/rea", {}),
+            ("https://github.com/admin/example", "repos/admin/example", {}),
             (
                 f"https://raw.githubusercontent.com/example/project/{sha}/README.md",
                 f"repos/example/project/contents/README.md?ref={sha}",
+                {"type": "file"},
             ),
         ):
             with self.subTest(value=value), patch.object(
-                AUDIT, "github_api", return_value={}
+                AUDIT, "github_api", return_value=response
             ) as lookup:
                 self.assertEqual(AUDIT.probe_url(value)["status"], "ok")
             lookup.assert_called_once_with(endpoint)
+
+    def test_github_source_routes_keep_unrecognized_contents_types_unknown(self):
+        sha = "a" * 40
+        urls = (
+            f"https://github.com/example/project/blob/{sha}/README.md",
+            f"https://github.com/example/project/tree/{sha}/docs",
+            f"https://github.com/example/project/raw/{sha}/README.md",
+            f"https://raw.githubusercontent.com/example/project/{sha}/README.md",
+        )
+        for url in urls:
+            for response in ({}, {"type": None}, {"type": "unexpected"}, {"type": []}):
+                with self.subTest(url=url, response=response), patch.object(
+                    AUDIT, "github_api", return_value=response
+                ):
+                    self.assertEqual(AUDIT.probe_url(url)["status"], "unknown")
 
     def test_normalized_raw_github_host_keeps_the_file_check(self):
         sha = "a" * 40
@@ -331,7 +377,10 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                 url = f"{base}/{sha}/sample%20file.txt"
                 for response, status in (
                     ({"type": "file"}, "ok"),
+                    ({"type": "symlink", "target": "source.txt"}, "ok"),
                     ([], "broken"),
+                    ({"type": "dir", "entries": []}, "broken"),
+                    ({"type": "submodule"}, "broken"),
                     ({"type": "file", "submodule_git_url": "https://github.com/example/library"}, "broken"),
                 ):
                     with patch.object(AUDIT, "github_api", return_value=response) as lookup:
@@ -341,6 +390,15 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
                     self.assertEqual(AUDIT.probe_url(f"{base}/{sha}")["status"], "broken")
                     self.assertEqual(AUDIT.probe_url(url + "/")["status"], "broken")
                     lookup.assert_not_called()
+
+    def test_incomplete_release_downloads_are_broken_before_asset_lookup(self):
+        base = "https://github.com/example/project/releases/"
+        for route in ("latest/download", "download", "download/v1", "download//tool.zip"):
+            with self.subTest(route=route), patch.object(AUDIT, "github_api") as lookup:
+                report = AUDIT.probe_url(base + route + "?download=1")
+                self.assertEqual(report["status"], "broken")
+                self.assertIn("GitHub release download", report["reason"])
+                lookup.assert_not_called()
 
     def test_release_downloads_require_file_paths_before_asset_lookup(self):
         release = {"assets": [{"name": "tool.zip", "state": "uploaded"}]}
@@ -375,6 +433,8 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         for path, response, status in (
             ("", [], "ok"),
             ("/docs", [{"type": "file"}], "ok"),
+            ("/docs", {"type": "dir", "entries": []}, "ok"),
+            ("/docs", None, "unknown"),
             ("/docs/guide.md", {"type": "file"}, "broken"),
         ):
             with self.subTest(path=path), patch.object(AUDIT, "github_api", return_value=response):
@@ -410,6 +470,7 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
         repo = "https://github.com/morluto/rea"
         cases = (
             (f"{repo}/blob/{sha}/docs", [], "GitHub blob URL points to a directory"),
+            (f"{repo}/blob/{sha}/docs", {"type": "dir", "entries": []}, "GitHub blob URL points to a directory"),
             (f"{repo}/blob/{sha}", [], "GitHub blob URL needs a file path"),
             (f"{repo}/blob", [], "GitHub blob URL needs a file path"),
             (f"{repo}/tree/{sha}/docs", [], None),
@@ -421,6 +482,28 @@ class WebsiteLinkTransportChecks(unittest.TestCase):
             self.assertEqual(report["status"], "broken" if reason else "ok", report)
             if reason:
                 self.assertIn(reason, report["reason"])
+
+
+class WebsiteHtmlDiscoveryChecks(unittest.TestCase):
+    def test_mixed_case_html_reaches_site_repository_and_external_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text('<a href="Guide.HtMl#absent">Guide</a>')
+            repo = "https://github.com/morluto/rea/blob/main/missing.md"
+            external = "https://example.org/guide"
+            (site / "Guide.HtMl").write_text(
+                f'<a href="{repo}">Source</a><a href="{external}">Guide</a><img src="absent.png">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            self.assertFalse(any(error.startswith("Guide.HtMl: needs") for error in errors))
+            self.assertIn("Guide.HtMl: missing local target: absent.png", errors)
+            self.assertIn("index.html: missing HTML fragment: Guide.HtMl#absent", errors)
+            self.assertEqual(VERIFY.check_repository_links(root), [
+                f"website/public/Guide.HtMl: missing repository target: {repo}",
+            ])
+            self.assertCountEqual(AUDIT.external_links(root).links, [repo, external])
 
 
 class WebsiteXlinkReferenceChecks(unittest.TestCase):
@@ -560,6 +643,24 @@ class WebsiteMetaRefreshReferenceChecks(unittest.TestCase):
             "index.html: missing local target: missing notes.html",
         ])
 
+    def test_refresh_delays_with_leading_and_repeated_decimal_points(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "index.html").write_text(
+                '<meta http-equiv="refresh" content=".5; url=gone.html">'
+                '<meta http-equiv="refresh" content="1.2.3; url=https://example.org/next">'
+                '<meta http-equiv="refresh" content=".; url=ignored.html">'
+                '<meta http-equiv="refresh" content="..5; url=ignored.html">'
+            )
+            errors = VERIFY.check_site(site)[3]
+            links = AUDIT.external_links(root).links
+        self.assertEqual([error for error in errors if "missing local target" in error], [
+            "index.html: missing local target: gone.html",
+        ])
+        self.assertEqual(list(links), ["https://example.org/next"])
+
     def test_refresh_uses_the_rest_of_an_unclosed_quoted_target(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -637,7 +738,8 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
             (site / "index.html").write_text(
-                '<style>@import url("./missing.css");'
+                '<style type="text/less">.hero { background: url(./ignored.png) }</style>'
+                '<style type="">@import url("./missing.css");'
                 '.hero { background: url(./missing.png); }</style>'
                 '<p style="background: url(./attribute.png)"></p>'
                 '<template><style>.inert { background: url(./inert.png); }</style></template>',
@@ -651,6 +753,23 @@ class WebsiteInlineStyleReferenceChecks(unittest.TestCase):
             "index.html: missing local target: ./missing.css",
             "index.html: missing local target: ./missing.png",
             "index.html: missing local target: ./attribute.png",
+        ])
+
+    def test_document_conditions_do_not_request_the_matching_page(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            site = root / "website/public"
+            site.mkdir(parents=True)
+            (site / "theme.css").write_text(
+                '@document url("https://example.org/match") { .hero { background: url(missing.png) } }'
+                '@media screen { @-moz-document url(https://example.org/other) {'
+                '.hero { background: url(https://cdn.example.org/hero.png) } } }'
+            )
+            links = AUDIT.external_links(root).links
+            errors = VERIFY.check_site(site)[3]
+        self.assertEqual(list(links), ["https://cdn.example.org/hero.png"])
+        self.assertEqual([e for e in errors if e.startswith("theme.css:")], [
+            "theme.css: missing local target: missing.png",
         ])
 
     def test_css_image_string_sources_are_local_references(self):

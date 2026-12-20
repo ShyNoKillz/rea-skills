@@ -19,12 +19,13 @@ function dismissSuggestion() {
 }
 
 function rememberLanguage(code) {
-  dismissSuggestion();
+  const focused = dismissSuggestion();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
     // Without storage the choice lasts for this page only.
   }
+  return focused;
 }
 
 function followLanguage(link) {
@@ -33,7 +34,8 @@ function followLanguage(link) {
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
-    rememberLanguage(link.dataset.language);
+    if (rememberLanguage(link.dataset.language) && event.detail === 0)
+      restorePickerFocus();
   };
   link.addEventListener("click", choose);
   link.addEventListener("auxclick", (event) => {
@@ -106,14 +108,14 @@ function offerLanguage(link, current) {
   if (link.dataset.dismiss === undefined) dismiss.lang = "en";
   dismiss.addEventListener("click", (event) => {
     rememberLanguage(current);
-    if (event.detail === 0) picker.querySelector("summary")?.focus();
+    if (event.detail === 0) restorePickerFocus();
   });
   notice.append(offer, dismiss);
   document.body.append(notice);
 }
 
 function suggestLanguage() {
-  if (picker === null) return;
+  if (picker === null || typeof Intl.Locale !== "function") return;
   let storage;
   try {
     storage = localStorage;
@@ -154,10 +156,14 @@ function suggestLanguage() {
         event.newValue !== null &&
         dismissSuggestion()
       )
-        picker.querySelector("summary")?.focus();
+        restorePickerFocus();
     });
     return;
   }
+}
+
+function restorePickerFocus() {
+  picker.querySelector("summary")?.focus({ preventScroll: true });
 }
 
 suggestLanguage();

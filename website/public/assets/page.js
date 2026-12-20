@@ -17,6 +17,7 @@ function headingLabel(heading) {
     if (node.nodeType === 3) return node.textContent;
     if (node.nodeType !== 1 || node.hidden) return "";
     if (node.getAttribute("aria-hidden") === "true") return "";
+    if (["script", "style", "noscript"].includes(node.localName)) return "";
     if (node.tagName === "BR") return " ";
     if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
     return Array.from(node.childNodes, collect).join("");
@@ -87,6 +88,7 @@ function initializeSectionEnhancements(t) {
   const headings = sections
     .map((section) => {
       for (const heading of section.querySelectorAll("h2")) {
+        if (heading.closest(".article-section[id]") !== section) continue;
         const text = headingLabel(heading);
         if (text !== "") return { section, heading, text };
       }
@@ -110,9 +112,9 @@ function initializeSectionEnhancements(t) {
     labelUpdates.push(updateLabel);
     button.textContent = "#";
     button.addEventListener("click", () => {
-      const base = `${window.location.origin}${window.location.pathname}`;
-      const url = `${base}${window.location.search}#${section.id}`;
-      window.history.replaceState(window.history.state, "", `#${section.id}`);
+      const url = new URL(sectionFragment(section), window.location.href).href;
+
+      window.history.replaceState(window.history.state, "", url);
       syncCurrent(section.id);
       const revision = ++copyRevision;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -159,7 +161,7 @@ function initializeSectionEnhancements(t) {
 
   headings.forEach(({ section, text }) => {
     const item = createElement("li");
-    const link = createElement("a", "", { href: `#${section.id}` });
+    const link = createElement("a", "", { href: sectionFragment(section) });
     link.textContent = text;
     item.appendChild(link);
     list.appendChild(item);
@@ -201,9 +203,9 @@ function initializeSectionEnhancements(t) {
       window.scrollY + window.innerHeight >=
       document.documentElement.scrollHeight - 2
     ) {
-      const selected = entries.find(
-        (entry) => entry.link.hash === window.location.hash,
-      );
+      const selected =
+        entries.find((entry) => entry.link.hash === window.location.hash) ??
+        entries.find((entry) => entry.section.matches(":target"));
       const selectedTop = selected?.section.getBoundingClientRect().top;
       current =
         selectedTop !== undefined &&
@@ -230,6 +232,10 @@ function initializeSectionEnhancements(t) {
   window.addEventListener("hashchange", scheduleUpdate);
   updateCurrent();
   return relabel;
+}
+
+function sectionFragment({ id }) {
+  return "#" + (id.includes(":~:") ? encodeURIComponent(id) : id);
 }
 
 function initializePageEnhancements() {

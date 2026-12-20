@@ -25,6 +25,21 @@ preinstall/postinstall names. A bundle with a declared `CFBundleShortVersionStri
 reports it as `cf_bundle_short_version` alongside the build version in
 `cf_bundle_version`.
 
+### Allowed OS versions from volume-check
+
+`allowed_os_versions` collects the `os-version` children of a top-level
+`<allowed-os-versions>` element and of an `<allowed-os-versions>` element
+inside `<volume-check>`. Top-level entries come first, followed by the
+volume-check entries, and each entry keeps its declared `min` and `max`
+strings. For example, a Distribution with a top-level `min="12.0"` and a
+volume-check entry `min="14.0" max="15.0"` reports both entries in that
+order. A Distribution that declares the list only inside `<volume-check>`
+still reports its entries.
+
+`pkg-ref` rows, choices entries and both groups of `os-version` entries count
+together against the Distribution metadata-record allowance described under
+[Bounded work](#bounded-work-and-retained-facts).
+
 `Scripts` and `Payload` members containing raw or gzip-compressed odc cpio
 (`070707`) are expanded into nested occurrences (path, mode, uid/gid, size, symlink
 target). `preinstall` and `postinstall` presence is explicit. Script bytes are
@@ -50,9 +65,16 @@ file offset. The one exception is a notarization ticket
 that `xcrun stapler staple` appended after the heap: a 16-byte `t8lr`
 terminator trailer, the ticket, and a 16-byte `t8lr` ticket trailer that names
 the ticket length, both trailers at version 1. That layout is accounted for
-and reported as `stapled_ticket` (ticket file offset and length, or `null`
-when there is none); the ticket is not verified. Evidence written before
-tickets were recognized omits `stapled_ticket`.
+and reported as `stapled_ticket` (ticket file offset, length, streamed
+`sha256`, and observed 4-byte `magic`: `"s8ch"` when the ticket begins with
+ASCII `s8ch` or `"unknown"` otherwise, or `null` when there is none). The
+ticket is hashed in bounded 64 KiB chunks without contacting Apple online
+services. Coverage stays `complete` when every extent is accounted for, with
+a limitation stating that a stapled ticket's cryptographic validity and
+revocation are not checked against Apple online services, or that an absent
+staple does not prove the package was not notarized. Evidence written before
+tickets were recognized omits `stapled_ticket`; Evidence written before ticket
+digests were recorded omits `sha256` and `magic`.
 
 Check whether inspection reached inventory. For example, if `installer.pkg`
 contains only `xar`, `rea inspect-artifact installer.pkg --json` returns
@@ -77,7 +99,10 @@ If a raw `Payload` ends partway through the odc magic (for example, `07070`),
 the reader keeps the stored member and reports `unknown` coverage. Check
 `format_metadata.refusals` on the root for `cpio-malformed` with the message
 `cpio odc header is truncated`. A mismatched prefix such as `07071` instead
-produces `unsupported-compression`.
+produces `unsupported-compression`. A `Payload` that holds only the first gzip
+magic byte (`1f`) is treated as a cut gzip stream: the refusal is
+`gzip-inflate` with the message
+`gzip payload is truncated before the gzip stream ends`.
 
 The cpio trailer must declare a zero size. Zero padding after the trailer is
 accepted. If non-zero bytes follow it, the reader keeps the preceding members,

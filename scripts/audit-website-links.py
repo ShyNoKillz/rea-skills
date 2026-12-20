@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 import idna
 
-from website import authored_markdown
+from website import authored_markdown, html_documents
 from website_references import URL_EDGE_SPACE, css_references, html_references, markdown_references, split_reference, svg_css_references, svg_references, url_path_requires_directory
 
 
@@ -123,8 +123,11 @@ def github_target(url):
     if kind == "commit" and len(parts) == 4:
         return GitHubTarget(f"{repo}/commits/{quote(parts[3], safe='')}")
     if kind == "releases":
-        if (parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]) and url_path_requires_directory(url.path):
-            raise InvalidLink("GitHub release download needs a file path")
+        if parts[3:4] == ["download"] or parts[3:5] == ["latest", "download"]:
+            if len(parts) < 6 or url_path_requires_directory(url.path):
+                raise InvalidLink("GitHub release download needs a file path")
+            if not parts[4]:
+                raise InvalidLink("GitHub release download needs a tag")
         if parts[3:] == ["latest"]:
             return GitHubTarget(f"{repo}/releases/latest")
         if len(parts) == 6 and parts[3:5] == ["latest", "download"]:
@@ -185,16 +188,23 @@ def probe_url(value):
             if target is None:
                 return dict(result, status="unknown", reason="GitHub UI route; check in a browser")
             data = github_api(target.endpoint)
+            if target.source_route is None and not isinstance(data, dict):
+                return dict(result, status="unknown", reason="Expected a GitHub API object")
             if target.source_route is not None:
                 label = SOURCE_ROUTE_LABELS[target.source_route]
-                if target.source_route in FILE_SOURCE_ROUTES:
-                    if isinstance(data, list):
-                        return dict(result, status="broken", reason=f"{label} points to a directory")
-                    if not isinstance(data, dict):
-                        return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
-                if isinstance(data, dict) and (data.get("type") == "submodule" or data.get("submodule_git_url")):
+                if isinstance(data, list):
+                    kind = "dir"
+                elif isinstance(data, dict):
+                    kind = data.get("type")
+                else:
+                    kind = None
+                if kind not in ("dir", "file", "symlink", "submodule"):
+                    return dict(result, status="unknown", reason="Unexpected GitHub Contents response")
+                if kind == "dir" and target.source_route in FILE_SOURCE_ROUTES:
+                    return dict(result, status="broken", reason=f"{label} points to a directory")
+                if isinstance(data, dict) and (kind == "submodule" or data.get("submodule_git_url")):
                     return dict(result, status="broken", reason=f"{label} points to a submodule")
-                if target.source_route == "tree" and isinstance(data, dict) and data.get("type") == "file":
+                if target.source_route == "tree" and kind == "file":
                     return dict(result, status="broken", reason=f"{label} points to a file")
             if target.release_asset is not None:
                 assets = data.get("assets") if isinstance(data, dict) else None
@@ -257,7 +267,7 @@ def external_links(root):
 
     def add(value, source):
         authored = value
-        value = value.strip(URL_EDGE_SPACE)
+        value = re.sub(r"[\t\r\n]", "", value.strip(URL_EDGE_SPACE))
         if value.startswith("//") and not value.startswith("///"):
             value = "https:" + value
         if re.match(r"\s*https?:", value, re.IGNORECASE):
@@ -284,7 +294,7 @@ def external_links(root):
             yield path, text
 
     public = root / "website/public"
-    for path, text in text_sources(sorted(public.rglob("*.html"))):
+    for path, text in text_sources(html_documents(public)):
         for value in html_references(text, include_css=True):
             add(value, path)
     for path, text in text_sources(sorted(public.rglob("*.[cC][sS][sS]"))):
