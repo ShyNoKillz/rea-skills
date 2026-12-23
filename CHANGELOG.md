@@ -2,27 +2,67 @@
 
 ## Unreleased
 
+- Stop suggesting `raw-binary` and the any-file tools when an ELF, Mach-O or MZ header is cut short; the refusal now points at the reported truncation instead. [#23586](https://github.com/morluto/rea/issues/23586). Thanks @njagan04.
+
+- Locate nonzero block padding in plain and gzip tar archives and report unknown inventory coverage while retaining readable members. [#23551](https://github.com/morluto/rea/issues/23551).
+
+- Preserve line breaks in long indented values when exporting CLI results as YAML.
+
 - Report non-NUL bytes hidden in MQL resource slot padding as unknown inventory coverage instead of complete. [#23409](https://github.com/morluto/rea/issues/23409).
+
+- Report the first nonzero padding byte before an ESP image checksum and mark inventory coverage unknown. [#23549](https://github.com/morluto/rea/issues/23549).
+
+- Start REA when `REA_IDA_MCP_CONFIG` is invalid. IDA reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
+
+- Start REA when only the Ghidra settings are invalid. Ghidra reports the setting to correct and stays unavailable, and every other tool works. [#8821](https://github.com/morluto/rea/issues/8821).
+
+- Report the missing Linux archive checksum when the Nix toolchain falls behind the Node.js version in `.nvmrc`.
+
+- Use the pinned Node.js headers and npm's matching `node-gyp` throughout the Nix package build.
+
+- Keep Node.js headers in the Nix development shell for offline native builds and exclude them from the installed REA runtime.
+
+- Use `nix develop` on x86_64 or aarch64 Linux to select REA’s pinned Node.js and npm. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
+
+- Run the pinned TypeScript checker in `nix develop` on Linux hosts without the standard glibc loader path.
 
 - Give a slow Java 15 seconds to answer the Ghidra readiness check, and suggest trying again instead of replacing the JDK when it does not answer in time.
 
+- Read macOS installer packages whose `Distribution` uses the older `<installer-script>` root instead of reporting them as component packages with unknown coverage. [#23530](https://github.com/morluto/rea/pull/23530). Thanks @Plastic-time.
+
 - Report ISO 9660 bytes after the declared volume space, and a declared volume larger than the image, as unknown coverage instead of complete. [#23411](https://github.com/morluto/rea/issues/23411).
+
+- Check every Mach-O slice range before listing the first slice, so a later out-of-bounds range cannot leave a partial listing.
+
+- Inspect LZMA-compressed ZWS movies and extract ActionScript and binary data with the same limits as CWS. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- [Inspect and extract top-level ActionScript bytecode](docs/guides/artifacts/swf-artifacts.md#find-a-script-body) from stored and compressed SWF movies through the CLI and MCP. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Report nonzero bytes hidden in universal Mach-O slice alignment padding instead of claiming complete coverage. [#23405](https://github.com/morluto/rea/issues/23405).
 
 - Report bytes after an Android super template's metadata as unknown coverage while keeping the listed partitions. [#23406](https://github.com/morluto/rea/issues/23406). Thanks @PCTEJA.
 
+- List Android super images whose metadata names a Virtual A/B `-cow` partition instead of refusing the image or losing that slot. [#23532](https://github.com/morluto/rea/pull/23532). Thanks @Plastic-time.
+
 - Show suggestions and help faster when you mistype a top-level `rea` command.
 
 - Match Greek guide searches across accents and forms of sigma, leave closed sections out of breadcrumb metadata, and leave the Notes demo unchanged when you cancel an export. [#23410](https://github.com/morluto/rea/pull/23410). Thanks @XiaoBinGan and @RAJ-IITROORKEE.
 
+- Direct Linux Nix store installations to update through Nix before running any npm or Bun probes. [#4096](https://github.com/morluto/rea/pull/4096).
+
+- Explain how to restore a missing launcher when `rea uninstall` cannot verify a client registration, including after Nix profile removal.
+
 - Print Markdown and structured `rea --llms` indexes faster using command details recorded during the build.
+
+- Report the artifact type and subject that an OCI manifest or index declares, so an attached signature or SBOM names its content and the image it belongs to. [#23528](https://github.com/morluto/rea/pull/23528). Thanks @Plastic-time.
 
 - Get faster shell completions when choosing a top-level `rea` command.
 
 - Show help faster for `rea`, `rea --help` and `rea -h` by reading the command list recorded during the build.
 
 - Decode inline `data:` source maps in web bundle analysis without fetching them, and report only `data:` for them in passive script inventory. [#23275](https://github.com/morluto/rea/pull/23275). Thanks @sx4im.
+
+- Accept Playwright 1.65.2 HAR captures that contain a failed request or an IPv6 server address. [#23531](https://github.com/morluto/rea/pull/23531). Thanks @Plastic-time.
 
 - Link IL2CPP metadata past a false MetadataRegistration candidate whose count fields are imported ELF relocations. [#23332](https://github.com/morluto/rea/issues/23332). Thanks @thiagonaalmeida.
 
@@ -36,9 +76,23 @@
 
 - Detect Flutter APKs that bundle the engine without an AOT payload and report that the payload is missing. [#23350](https://github.com/morluto/rea/issues/23350). Thanks @Sharique-Hassan-Malik.
 
+- Choose a smaller MCP tool set for Android, web and Electron, .NET or firmware during setup. Calls outside the selection now name the missing family and explain how to switch.
+
 - Install the shared skill with `rea setup --skill` even when a client is already registered. [#22910](https://github.com/morluto/rea/pull/22910). Thanks @Plastic-time.
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
+
+- Launch mise-managed REA through the Aube shim on NixOS using the system's `dirname` and `readlink`, even when the client's tool search path is empty.
+
+- Document how to remove a Nix installation and recover client registrations left behind when the launcher disappears first.
+
+- Recognize NixOS in `rea doctor` while keeping automatic Hopper installation disabled. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
+
+- Keep the MCP launcher on the selected Nix profile or NixOS system path so that the CLI and Node.js change together during upgrades and rollbacks. Setup follows an explicit profile switch even when both profiles currently contain the same package. Doctor names the selected launcher in its repair command. Rerunning setup from the same store package keeps the profile command.
+
+- Refresh saved MCP registrations with `rea setup` after Nix has collected the old REA package and runtime.
+
+- Keep MCP working after removing a local Nix build link by saving the verified store paths when running `./result/bin/rea setup`.
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
 
@@ -52,11 +106,27 @@
 
 - Compare Python wheel compatibility tags without regard to case while preserving their original spelling. [#23308](https://github.com/morluto/rea/pull/23308). Thanks @2SinceJuly.
 
+- Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
+
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
+
+- Keep member and variable deletions in ActionScript 1 and 2, including discarded results. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep ActionScript 1 and 2 local declarations separate from later assignments when the bytecode supplies no initial value. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover increments, decrements and counted loops in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover ActionScript 1 and 2 timeline navigation to fixed frames, labels and computed destinations. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read inferred ActionScript for supported AVM1 timeline, variable and expression sequences while keeping the original script extractable. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover ActionScript 2 functions that read parameters and common values such as `this` from registers. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Keep the next page cursor, continuation flag and match count in CSV and TSV export metadata. [#23129](https://github.com/morluto/rea/pull/23129). Thanks @Plastic-time.
 
 - Keep the text, data and relocations of a compressed bFLT executable when bytes follow its gzip stream, and report those bytes instead of joining a second stream or skipping zero padding. [#23338](https://github.com/morluto/rea/pull/23338). Thanks @Plastic-time.
+
+- Install the REA CLI and MCP server with [a Nix profile or NixOS configuration](docs/getting-started/installation.md#nixos) on x86_64 and aarch64 Linux. [#4096](https://github.com/morluto/rea/pull/4096). Thanks @flakesonnix.
 
 - Preserve spaces in YAML fields that contain only blank lines. [#22860](https://github.com/morluto/rea/pull/22860). Thanks @Plastic-time.
 
@@ -71,6 +141,8 @@
 
 - Report measured durations for `rea mcp add` and honor `--timings` on registration success and failure. [#22886](https://github.com/morluto/rea/pull/22886). Thanks @Plastic-time.
 
+- Load the TOON encoder only when the CLI encodes a TOON result. [#23235](https://github.com/morluto/rea/pull/23235). Thanks @XiaoBinGan.
+
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
 
 - Keep global npm updates working when the user enables workspaces in their npm configuration. [#22874](https://github.com/morluto/rea/pull/22874). Thanks @Plastic-time.
@@ -79,15 +151,65 @@
 
 - Reject URLs and port-qualified values in `MCP_HOST` and `rea mcp --http --host` before binding the listener. [#22898](https://github.com/morluto/rea/pull/22898). Thanks @MalikAhed.
 
+- Read ActionScript 3 property names with a namespace supplied by `pushnamespace`, including public indexed calls. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve the `AS3::` qualifier on built-in ActionScript 3 members. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Retain package names on ActionScript 3 class references and static calls. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Retain nested and wildcard ActionScript 3 Vector types in fields, signatures and casts. Show runtime type application in method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Resolve unambiguous ActionScript 3 multinames in method signatures and property lookups. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve a single receiver lookup across an ActionScript 3 field read and write, including updates inside branches and loops. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep earlier ActionScript 3 object fields in order when an entry increments or decrements a property. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover indexed reads in ActionScript 3 object literals that update the index, keeping earlier fields and the array lookup in order. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read supported ActionScript 3 chained assignments, field updates and indexed updates that return the assigned or previous value without repeating a getter. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep conditional ActionScript 3 field assignments inside their branches when the compiler reuses an existing local to return the new value. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read indexed properties and calls such as `items[key](value)` in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Distinguish interfaces from classes and read the sealed and final flags in SWF declarations. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Inspect ActionScript 3 class hierarchies, initializers and method bodies in SWF files. Read inferred source for supported ABC 46.16 methods and extract the original bytecode even when a method cannot be translated. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Inspect ABC script traits, follow class exports and see final or overridden methods and accessors. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read class and interface declarations from matching ActionScript 3 script initializers. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Follow functions installed on public static slots before a class is exported, including later replacements. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Show static field values and function assignments after an ActionScript 3 class export when the full script initializer can be read. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read constructors, arrays and object literals in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Show key and value enumeration in ActionScript 3, including both locals updated by `hasnext2`. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Distinguish signed integer operations from general arithmetic in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Report one validation error for an empty or whitespace-only HTTP listener host.
 
 - Reject JSON Lines before `rea mcp add` writes client settings. [#22602](https://github.com/morluto/rea/pull/22602). Thanks @Plastic-time.
 
 - Report cut MCUboot, Ogg, Android super, Deno, JVM class and UEFI volume signatures as truncated when inspection recognizes the incomplete header. [#22107](https://github.com/morluto/rea/pull/22107). Thanks @XiaoBinGan.
 
+- Report a non-ZIP Playwright trace as unrecognized and an incomplete ZIP signature as truncated. [#23438](https://github.com/morluto/rea/pull/23438). Thanks @Ali-Raza-Arain.
+
 - Refresh the CLI update notice when the selected npm registry changes. [#22870](https://github.com/morluto/rea/pull/22870). Thanks @Plastic-time.
 
 - Reject unsupported report formats before `rea config`, `evidence-export`, `setup` or `update` changes files. [#22735](https://github.com/morluto/rea/pull/22735). Thanks @Plastic-time.
+
+- Extract ActionScript handlers from SWF `PlaceObject3` and `PlaceObject4` tags, including placements with filters. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Inspect and extract individual movie clip handlers from SWF `PlaceObject2` tags, including key events and placements inside sprites. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript handler declarations for supported button and clip events, including key presses. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Inspect and extract AVM1 button handlers with their event and key conditions, including multiple handlers on a single SWF button. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Have `rea doctor` name the client or shared skill in setup commands for missing registrations or a missing skill. [#22570](https://github.com/morluto/rea/pull/22570). Thanks @Plastic-time.
 
@@ -105,6 +227,44 @@
 
 - Bound batch decompile pseudocode pages by response bytes and return a batch summary when the minimum page exceeds the allowance. [#23204](https://github.com/morluto/rea/pull/23204). Thanks @XiaoBinGan.
 
+- Read calls through ActionScript 3 function values and follow closures to their ABC method indices. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Show ActionScript 3 parameters captured by returned closures when the activation slot declarations match the writes. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 1 and 2 function, method and constructor calls with literal arguments in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read nested array and object literals in ActionScript 1 and 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover ActionScript 3 switch tables with returning arms and grouped string cases that compare several labels before a shared body. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 property deletions, including computed keys and the returned Boolean. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep explicit throws, nested exits and discarded calls in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover early returns and paired return values in ActionScript 3 methods, including those with a final unreachable `returnvoid`. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep the default expression after a chain of ActionScript 3 guard returns when their jumps share a verified destination. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover switches with strict comparisons, shared labels and a common exit in ActionScript 1 and 2. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover throws, named catch handlers and cleanup blocks in ActionScript 2 listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 2 exceptions held in free function registers and keep those bindings inside the catch. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read named functions, conditional branches and simple loops in SWF ActionScript 1 and 2. Unsupported control flow leaves the original action list available for extraction. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read type checks, casts, unary operators and numeric conversions in ActionScript 3 listings. Preserve type operands supplied by parameters and local variables. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve coercions to named types such as `Array` and application classes in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Distinguish string conversions from nullable string and object coercions in ActionScript 3 method listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover anonymous ActionScript functions assigned to event handlers and prototype properties in SWF files. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep assignments to ActionScript 2 function registers and references to saved values in SWF listings. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read and extract scripts from SWF sprite timelines. Each timeline script identifies its frame and owning sprite or movie. [#3614](https://github.com/morluto/rea/issues/3614).
+
 - Match equivalent percent-encoded collection names in simulated environments. [#22518](https://github.com/morluto/rea/pull/22518). Thanks @Plastic-time.
 
 - Sort mixed numeric and text values consistently across simulated list pages. [#22481](https://github.com/morluto/rea/pull/22481). Thanks @Plastic-time.
@@ -112,6 +272,14 @@
 - Reject simulated bulk writes that would replay a response keyed by the original target ids. [#22587](https://github.com/morluto/rea/pull/22587). Thanks @Plastic-time.
 
 - Recognize bracketed directions such as `sorters[0][dir]` in simulated list queries. [#22502](https://github.com/morluto/rea/pull/22502). Thanks @Plastic-time.
+
+- Enable the REA CLI and MCP server system-wide with `programs.rea.enable` in the NixOS flake module. Client setup stays per user.
+
+- Build the Nix package from the npm lockfile so a REA version bump no longer breaks dependency verification.
+
+- Check the bundled Cursor skill and required CLI and MCP files during the Nix package build.
+
+- Run `nix build .#nixos-test --no-link -L` to check the NixOS module, per-user setup and saved MCP launcher inside a disposable guest.
 
 - Keep recorded list membership in simulated environments when `hasNextPage: true` or `isLastPage: false` indicates more results. [#22454](https://github.com/morluto/rea/pull/22454). Thanks @Plastic-time.
 
@@ -138,6 +306,48 @@
 - Check for cancellation while scanning an Evidence record for its first JSON page. A retry can read the same record.
 
 - Stop a cancelled jump to a distant JSON page in oversized Evidence. Subsequent pages still return the exact record text.
+
+- Keep throws and rethrows inside ActionScript 3 exception handlers. Recover typed catches when the exception table, activation setup and handler agree on one public type. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve ActionScript 3 locals initialized before a protected range, including the registers used by catch guards and rethrows. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep statements after an empty ActionScript 3 catch outside the protected range, including shared returns and calls. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Show integer calculations and public property reads that initialize ActionScript 3 locals before a protected range. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Separate ActionScript 3 handler statements from shared code, including conditional calls, variable updates and early returns. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Identify an ActionScript 3 catch variable from the handler even when the compiler initializes other locals first. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover conditional ActionScript 3 returns with a catch-all fallback, including guards inside loops. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 methods with a single catch-all handler and separate return paths. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Report the handler offset when a parameter or an initialized local hides an ActionScript 3 catch type. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 defaults for optional parameters, slots and constants, including declarations without method bodies. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Keep ActionScript 3 parameter and return types for interface methods and other declarations without bytecode. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 range checks that branch on a failed comparison, preserving how they handle `NaN`. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Read ActionScript 3 loops that jump to a condition below the loop body, including loops in either arm of an `if`/`else` and conditional statements and values inside the loop. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover conditional expressions and short-circuit calls in ActionScript 3 loop tests without moving them out of the loop. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover conditional values inside ActionScript 3 calls, assignments and expressions. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Recover ActionScript 3 conditionals, alternate branches and simple loops in SWF method listings. Preserve the original ABC when branch targets or stack state prevent reconstruction. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve the original value of ActionScript 3 integer locals and fields across a post-increment or post-decrement, including indexed reads such as `items[i++]` and `items[other.pos++]`. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Preserve evaluation order for ActionScript 3 prefix increments and decrements in arguments, indexed reads and assignment targets. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Track local variables, assignments and integer updates in ActionScript 3 methods. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Inspect ActionScript 3 parameter names, declared types and return types. Method listings can now read arguments by name or position. [#3614](https://github.com/morluto/rea/issues/3614).
+
+- Distinguish all supplied arguments from rest arguments in ActionScript 3 signatures and listings, including declarations without bodies. [#3614](https://github.com/morluto/rea/issues/3614).
 
 - Check 1-to-15-byte Godot PCK alignment gaps and tails for nonzero bytes before reporting complete coverage. Thanks @Plastic-time.
 
@@ -167,6 +377,8 @@
 
 - Preserve SystemRoot in isolated client verification environments so Node.js can start on Windows. [#22879](https://github.com/morluto/rea/pull/22879). Thanks @Plastic-time.
 
+- Skip Microsoft Store app execution aliases during Windows command lookup so a regular executable later on PATH can be selected; when an alias is the only match, explain that REA cannot launch it and ask for a non-Store install or full path. [#23491](https://github.com/morluto/rea/issues/23491). Thanks @sx4im and @Plyxen.
+
 - Skip MCP tool input validation when the caller cancels while the runtime is starting. Other requests can keep using the same startup.
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
@@ -192,6 +404,8 @@
 - Run the signal-recording verifier when its MCP tool bindings change.
 
 - Include tests that reference a changed file through a module URL with a query or fragment in CI test selection. [#22368](https://github.com/morluto/rea/pull/22368). Thanks @Plastic-time.
+
+- Resolve fully qualified Windows paths even when the working directory is unavailable. [#23456](https://github.com/morluto/rea/pull/23456). Thanks @Unknown420-alt.
 
 - Run changed Windows-only tests on Windows when a pull request needs the full portable suite.
 
@@ -267,6 +481,8 @@
 
 - Return a failing status when a CLI command writes partial output and rejects without an error message. [#22334](https://github.com/morluto/rea/pull/22334). Thanks @ShuaixinHuang.
 
+- Keep error reporting and cleanup running when a thrown value cannot be converted to text. [#23476](https://github.com/morluto/rea/pull/23476). Thanks @Unknown420-alt.
+
 - Report a tar archive, or a Debian package control or data tar, as malformed at a second per-file pax header, GNU long name or long link before the member they describe, instead of silently choosing between them. [#22237](https://github.com/morluto/rea/pull/22237). Thanks @Plastic-time.
 
 - Accept a leading UTF-8 BOM in npm manifests and lockfiles during `deps:check`. [#22261](https://github.com/morluto/rea/pull/22261). Thanks @Plastic-time.
@@ -274,6 +490,8 @@
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
+
+- Report truncated ZIP archives whose entry sizes follow the data, with an undetermined entry boundary when the descriptor cannot be established. [#23477](https://github.com/morluto/rea/pull/23477). Thanks @Febrianggi.
 
 - Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. [#22565](https://github.com/morluto/rea/pull/22565). Thanks @Plastic-time.
 
@@ -597,6 +815,8 @@
 - Report a model artifact that ends inside the four-byte ZIP local header signature as truncated. Thanks @Plastic-time.
 
 - Report ZIP archives cut inside a declared entry or central directory record as truncated, with the available and required byte counts. [#23265](https://github.com/morluto/rea/pull/23265). Thanks @Febrianggi.
+
+- Report truncated ZIP records in Python wheels, NuGet packages and VS Code extensions with the available and required byte counts. [#23502](https://github.com/morluto/rea/issues/23502). Thanks @2SinceJuly.
 
 - Update the reading-page contents highlight when a section link is copied. [#21491](https://github.com/morluto/rea/pull/21491). Thanks @XiaoBinGan.
 
@@ -1408,6 +1628,8 @@
 - Describe rejected MCP arguments against the tool's input contract when the compact schema omits nested rules.
 
 - Report invalid MCP arguments under their exact field names, including names with whitespace, and preserve tool errors after execution starts. [#19722](https://github.com/morluto/rea/pull/19722). Thanks @WoWHellgarve-HolyDeeW.
+
+- Preserve the error code, reason, and recovery action when an MCP tool fails after admission. [#23490](https://github.com/morluto/rea/pull/23490). Thanks @Unknown420-alt.
 
 - Return an MCP Invalid Params error for malformed percent-encoding in retained Evidence resource URIs. [#20320](https://github.com/morluto/rea/pull/20320). Thanks @2SinceJuly.
 
@@ -2325,6 +2547,8 @@
 
 - Bound ranking and distinct value counting in managed feature summaries.
 
+- Report generic custom attribute type names in managed assembly inspection. [#23276](https://github.com/morluto/rea/pull/23276). Thanks @pedrocormann.
+
 - Report enums and their argument sites when a managed assembly defines its own `System.Enum`. [#19415](https://github.com/morluto/rea/pull/19415). Thanks @pedrocormann.
 
 - Read fewer bytes to detect ZIP64 metadata in ZIP archives with short comments.
@@ -2486,6 +2710,8 @@
 - Report unsupported localhost UNC package paths with hostname or local-drive recovery. [#2136](https://github.com/morluto/rea/pull/2136). Thanks @Zhong-fan.
 
 - Update the optional Frida binding to 17.31.1 with a newer Go runtime. [#19002](https://github.com/morluto/rea/pull/19002). Thanks @Zhong-fan.
+
+- Preserve caller arguments when reading desktop entry Exec fields, place the seed document inside the recorded file argument, and refuse unknown codes or standalone codes embedded inside an argument. [#19858](https://github.com/morluto/rea/pull/19858). Thanks @SwintexD.
 
 - Cancel desktop build checks promptly while the agentenv helper is still starting. [#19782](https://github.com/morluto/rea/pull/19782). Thanks @ShuaixinHuang01.
 
