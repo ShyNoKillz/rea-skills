@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { Budget } from "./budget.js";
 import { inspectAbc } from "./swfAbc.js";
+import { inferAvm2 } from "./swfAvm2.js";
 import { traceAbc } from "../../tests/fixtures/swfMovie.js";
 
 const call = [0xd1, 0x64, 0x41, 0, 0x73, 0x48];
@@ -11,6 +12,7 @@ const read = ({
   condition = [0xd1],
   test = 0x12,
   delta = 0,
+  before = [] as number[],
   body = call,
   handler = restore,
   skip = 0,
@@ -31,9 +33,10 @@ const read = ({
     ...setup,
     ...condition,
     test,
-    end + delta,
+    end + delta + before.length,
     0,
     0,
+    ...before,
   ];
   const code = [
     ...head,
@@ -125,4 +128,161 @@ it("charges the whole conditional and fallback to one budget", () => {
   expect(read({ budget: new Budget(budget.used - 1) })).toMatchObject({
     status: "limited",
   });
+});
+
+it("preserves a discarded null before the protected branch resumes", () => {
+  const result = expected();
+  expect(read({ handler: [...restore, 0x20, 0x82, 0x29] })).toEqual({
+    ...result,
+    source: result.source.replace(
+      "local3 = caught3;",
+      "local3 = caught3;\n    void (null);",
+    ),
+  });
+});
+it.each([
+  [0xd1, 0x82, 0x29],
+  [0x20, 0x80, 0x29],
+  [0x20, 0x82, 0xd7],
+  [0x20, 0x82],
+  [0x20, 0x82, 0x29, 0x02],
+])("requires an exact discard in a guarded return %#", (...extra) => {
+  expect(read({ handler: [...restore, ...extra] })).toMatchObject({
+    status: "unsupported",
+  });
+});
+
+it.each([false, true])(
+  "keeps a typed initializer whose operands spell a branch, matching target = %s",
+  (matchingTarget) => {
+    const head = Buffer.from([
+      0xd0,
+      0x30,
+      0x57,
+      0x2a,
+      0xd6,
+      0x30,
+      ...empty,
+      0x20,
+      0x86,
+      18,
+      0x63,
+      0x80,
+      1,
+    ]);
+    const distance = head.readIntLE(head.length - 3, 3);
+    const main = Buffer.from([0xd1, 0x48]);
+    const skip = Buffer.from([0x10, restore.length, 0, 0, ...restore]);
+    const pad = Buffer.alloc(distance - main.length - skip.length, 0x02);
+    const before = matchingTarget ? pad : Buffer.alloc(0);
+    const after = matchingTarget ? Buffer.alloc(0) : pad;
+    const code = Buffer.concat([
+      head,
+      before,
+      main,
+      skip,
+      after,
+      Buffer.from([0x62, 0x80, 1, 0x48]),
+    ]);
+    const start = head.length;
+    const end = start + before.length + main.length;
+    const names = Array<string | null>(19).fill(null);
+    names[18] = "Item";
+    expect(
+      inferAvm2(
+        code,
+        {
+          integers: [0],
+          unsigned: [0],
+          doubles: [NaN],
+          strings: [""],
+          names,
+          qualifiedNames: new Set<number>(),
+        },
+        new Budget(1024 * 1024),
+        {
+          locals: 129,
+          maxStack: 2,
+          scopeLimit: 2,
+          parameterNames: [null],
+          handler: {
+            start,
+            end,
+            target: end + 4,
+            publicType: (id) => names[id] ?? undefined,
+          },
+        },
+      ),
+    ).toEqual({
+      status: "inferred",
+      source:
+        "var local128 = (null as Item);\ntry {\n  return arg1;\n} catch (caught3:*) {\n  return local128;\n}",
+    });
+  },
+);
+
+it("keeps one copy of earlier locals when a guard follows the initializers", () => {
+  const options = { setup: [0x24, 7, 0x63, 4, ...empty], locals: 5 };
+  const budget = new Budget(8192);
+  const result = {
+    status: "inferred",
+    source: "var local4 = 7;\n" + expected().source,
+  };
+  expect(read({ ...options, budget })).toEqual(result);
+  expect(read({ ...options, budget: new Budget(budget.used) })).toEqual(result);
+  expect(
+    read({ ...options, budget: new Budget(budget.used - 1) }),
+  ).toMatchObject({ status: "limited" });
+});
+
+it("retains a malformed local before a guard", () => {
+  expect(
+    read({ setup: [0x24, 7, 0x63, 5, ...empty], locals: 5 }),
+  ).toMatchObject({ status: "malformed" });
+});
+
+const positions = [0xf1, 1, 0xf0, 0xb8, 1, 0xef, 1, 2, 0, 9];
+it("preserves a protected return with debug positions on both boundaries", () => {
+  expect(
+    read({
+      before: positions,
+      body: [0xf0, 0xb9, 1, ...call],
+      handler: [...restore, ...positions],
+    }),
+  ).toEqual(expected());
+});
+
+it.each([{ before: positions }, { handler: [...restore, ...positions] }])(
+  "accepts positions independently at either boundary %#",
+  (options) => {
+    expect(read(options)).toEqual(expected());
+  },
+);
+
+it.each([
+  { before: [...positions, 0x02] },
+  { before: [...positions, 0xd1, 0x29] },
+  { handler: [...restore, ...positions, 0x02] },
+  { before: positions, delta: -1 },
+])("keeps the guarded region exact in case %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "unsupported" });
+});
+
+it.each([
+  { before: [0xf1, 3] },
+  { before: [0xf0, 0x80] },
+  { handler: [...restore, 0xf1, 3] },
+  { handler: [...restore, 0xef, 1, 1, 1, 0x80] },
+])("validates position operands at either boundary %#", (options) => {
+  expect(read(options)).toMatchObject({ status: "malformed" });
+});
+
+it("permits debug positions surrounding an exact discarded null", () => {
+  const discard = [0x20, 0x82, 0x29];
+  expect(
+    read({ handler: [...restore, ...positions, ...discard, ...positions] }),
+  ).toEqual(read({ handler: [...restore, ...discard] }));
+  expect(read({ handler: [...restore, ...discard, 0xf0, 0x80] })).toMatchObject(
+    { status: "malformed" },
+  );
 });
