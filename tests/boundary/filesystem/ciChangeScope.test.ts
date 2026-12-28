@@ -18,22 +18,30 @@ import { afterAll, beforeAll, expect, it as sequentialIt } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 import { planChanges } from "../../../scripts/ci/change-plan.mjs";
 import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
+import { SELECTION_TEST_FIXTURES } from "../../../scripts/ci/scopes.mjs";
 import {
   parseTestSelection,
   SELECTION_CAP,
 } from "../../../scripts/ci/test-selection.mjs";
 import {
   executeWorkflowFixture as execFileAsync,
+  sparseCheckoutFiles,
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
-import { packageScriptNames } from "../../support/workflowSteps.js";
+import {
+  packageScriptNames,
+  packageVerificationCommand,
+  stepsSchema,
+  workflowTestPaths,
+} from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
@@ -99,6 +107,14 @@ async function fixture() {
   const directory = await mkdtemp(join(initial.root, "case-"));
   await cp(initial.directory, directory, { recursive: true });
   return { directory, base: initial.base };
+}
+
+function shardCheckout(output: string) {
+  const value = z
+    .string()
+    .min(1)
+    .parse(/^test_shard_checkout=(.+)$/mu.exec(output)?.[1]);
+  return z.string().parse(JSON.parse(value));
 }
 
 async function runPlanScript(
@@ -202,7 +218,7 @@ it("keeps line breaks in changed paths out of the selected-lanes summary", async
   );
 });
 
-it("prepares the parser only for regular TypeScript files losing lines", async () => {
+it("checks paths before reading blobs for TypeScript line deletions", async () => {
   const { directory } = await fixture();
   const paths = ["src/provider.ts"];
   const base = await change(directory, paths, "// prose\nexport {};\n");
@@ -218,7 +234,7 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
   const prepare = async (sha: string) => {
     const output = join(directory, ".git", "comment-output");
     await writeFile(output, "");
-    await execFileAsync(
+    const { stderr } = await execFileAsync(
       "bash",
       [
         "-eo",
@@ -236,6 +252,7 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
         }),
       },
     );
+    expect(stderr).toBe("");
     return (await readFile(output, "utf8")).trim();
   };
   expect(await prepare(head)).toBe(`merge=${head}`);
@@ -247,6 +264,15 @@ it("prepares the parser only for regular TypeScript files losing lines", async (
   ).toBe("");
   await rm(join(directory, "src/provider.ts"));
   expect(await prepare(await commit(directory))).toBe("");
+
+  await git(directory, ["read-tree", head]);
+  await git(directory, [
+    "update-index",
+    "--cacheinfo",
+    `100644,${"a".repeat(40)},README.md`,
+  ]);
+  const mixed = await git(directory, ["write-tree", "--missing-ok"]);
+  expect(await prepare(mixed)).toBe("");
 });
 
 it("keeps static validation but omits runtime work for verified prose deletions on fast PRs", async () => {
@@ -464,11 +490,8 @@ it("matches every lane input pattern to a tracked file", async () => {
 
 it("selects the real Rizin lane for its gates and every file they import", async () => {
   const root = new URL("../../../", import.meta.url);
-  const workflow = await readFile(
-    new URL(".github/workflows/real-rizin.yml", root),
-    "utf8",
-  );
-  const gates = [...new Set(workflow.match(/tests\/\S+\.test\.ts/gu))];
+  const { jobs } = stepRuns.parse(await workflowFile("real-rizin.yml"));
+  const gates = workflowTestPaths(jobs["real-rizin"]?.steps ?? []);
   expect(gates).not.toEqual([]);
   const inputs = new Set(gates);
   for (const gate of gates)
@@ -733,7 +756,9 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
 });
 
-it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
+it("selects PR CI health tests while preserving the full suite for shared CI inputs", async ({
+  onTestFinished,
+}) => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
@@ -748,7 +773,20 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
     "scripts/ci/pr-ci-health.d.mts",
     "scripts/ci/pr-ci-health.mjs",
   ];
-  const base = await change(directory, [...owners, shared, ...reporter]);
+  const checked = [
+    "src/process/ExecFileOutput.test.ts",
+    "tests/boundary/mcp/gdbCancellationMcp.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+    "tests/boundary/providers/RizinDecoderInputs.test.ts",
+  ];
+  const unrelated = "tests/acceptance/unrelated.test.ts";
+  const base = await change(directory, [
+    ...owners,
+    ...checked,
+    unrelated,
+    shared,
+    ...reporter,
+  ]);
   const head = await change(directory, reporter, "Reporter update\n");
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     code: true,
@@ -756,15 +794,138 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
     testSelection: { mode: "selected", files: owners, shards: 1 },
     testShards: ["1/1"],
   });
+  const output = join(directory, "scope-output");
+  const builtOutput = await readFile(output, "utf8");
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-health-checkout-", onTestFinished),
+      ["/*", shardCheckout(builtOutput)].join("\n"),
+      [...owners, ...checked, unrelated],
+    ),
+  ).toEqual([...owners, ...checked].toSorted());
+  expect(builtOutput).toContain("test_source_checkout=\n");
   expect(
     await runPlanScript(directory, base, head, { full: true }),
   ).toMatchObject({
     testSelection: { mode: "full" },
   });
+  const fullOutput = await readFile(output, "utf8");
+  expect(fullOutput).toContain("test_shard_checkout=\n");
+  expect(fullOutput).toContain("test_source_checkout=\n");
   const mixed = await change(directory, [shared], "Shared update\n");
   expect(await runPlanScript(directory, base, mixed)).toMatchObject({
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
     testShards: expect.arrayContaining(["10/10"]),
+  });
+});
+
+it("keeps nested test inputs, provider references and Windows files in selected checkouts", async ({
+  onTestFinished,
+}) => {
+  const { directory } = await fixture();
+  const nested = Object.values(SELECTION_TEST_FIXTURES);
+  const windows = [
+    "src/process/capture/FilesystemSnapshot.test.ts",
+    "tests/process-global/portableInventory.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+  ];
+  const unrelated = [
+    "src/domain/unrelated.test.ts",
+    "tests/boundary/mcp/example.test.ts",
+    "tests/composition/example.test.ts",
+  ];
+  const base = await change(directory, [...windows, ...nested, ...unrelated]);
+  const selected = [
+    "src/domain/selected.test.ts",
+    "tests/conformance/providerCapabilityConformance.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/evaluation/providerLifecycleCoverage.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+  ];
+  const head = await change(directory, selected);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    testSelection: { mode: "selected", files: selected },
+  });
+  const output = join(directory, "scope-output");
+  const rules = shardCheckout(await readFile(output, "utf8"));
+  const inputs = [
+    ...selected,
+    ...nested,
+    ...windows,
+    "src/adb/AdbCommand.test.ts",
+    "tests/boundary/mcp/adbDeviceProperties.test.ts",
+  ];
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-inventory-checkout-", onTestFinished),
+      ["/*", rules].join("\n"),
+      [...inputs, ...unrelated],
+    ),
+  ).toEqual(inputs.toSorted());
+});
+
+it("keeps platform checks without packaging for fast CI routing edits", async () => {
+  const { directory, base } = await fixture();
+  const scripts = [
+    "scripts/ci/scopes.mjs",
+    "scripts/ci/change-plan.mjs",
+    "scripts/ci/change-plan.d.mts",
+    "scripts/ci/test-selection.mjs",
+    "scripts/ci/test-selection.d.mts",
+    "scripts/ci/test-owners.mjs",
+    "scripts/ci/test-references.mjs",
+    "scripts/ci/darwin-gate-candidates.mjs",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/cache-retention.mjs",
+  ];
+  const head = await change(directory, [
+    ...scripts,
+    ".github/workflows/cache-retention.yml",
+    "CHANGELOG.md",
+    "docs/development/testing.md",
+    "docs/testing-lanes.md",
+    "tests/evaluation/ciTestSelection.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
+    package: false,
+    workflows: true,
+    docs: true,
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "full" },
+  });
+  expect(await classify(directory, base, head, "push")).toMatchObject({
+    runtime: true,
+  });
+  expect(
+    await classify(directory, base, head, "pull_request", true),
+  ).toMatchObject({ runtime: true });
+  const mixed = await change(directory, ["README.md"]);
+  expect(await classify(directory, base, mixed)).toMatchObject({
+    runtime: true,
+  });
+  const entry = await change(directory, ["scripts/ci/plan.mjs"]);
+  expect(await classify(directory, mixed, entry)).toMatchObject({
+    runtime: true,
+  });
+  const packaged = await change(
+    directory,
+    [
+      "scripts/ci/test-selection.mjs",
+      "tests/boundary/mcp/packageCatalogVerification.test.ts",
+    ],
+    "Package check update\n",
+  );
+  expect(await classify(directory, entry, packaged)).toMatchObject({
+    runtime: true,
+    package: true,
+  });
+  await git(directory, ["rm", "--", "scripts/ci/cache-retention.mjs"]);
+  const removed = await commitIndex(directory);
+  expect(await classify(directory, packaged, removed)).toMatchObject({
+    runtime: true,
   });
 });
 
@@ -804,6 +965,72 @@ it.for([
 
 const portableTest = 'it("runs everywhere", () => {});';
 const macOSTest = 'it.skipIf(process.platform !== "darwin")("runs", () => {});';
+
+it("keeps native tests without format verifiers for an isolated Ghidra test gate", async () => {
+  const { directory } = await fixture();
+  const source = "src/ghidra/GhidraJavaOptions.ts";
+  const test = "tests/boundary/providers/ghidra/ghidraJavaLaunch.test.ts";
+  await change(directory, [test], macOSTest);
+  const base = await change(directory, [source]);
+  const head = await change(directory, [source, "CHANGELOG.md"], "updated\n");
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    testSelection: { mode: "selected", files: [test] },
+    typedLintFiles: [source],
+  });
+  await rm(join(directory, source));
+  const removed = await commit(directory);
+  expect(await classify(directory, base, removed)).toMatchObject({
+    appleTestFiles: [test],
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected", files: [test] },
+    typedLintFiles: [],
+  });
+});
+
+it("keeps packaged bridge coverage and both native phases for a Java-only Ghidra change", async () => {
+  const { directory } = await fixture();
+  const test = "tests/boundary/cli/ghidraJavaDoctor.test.ts";
+  const packaged = [
+    "tests/boundary/process/packedBridgeVerification.test.ts",
+    "tests/boundary/process/packageTarListing.test.ts",
+    "tests/conformance/package/packedTarListing.test.ts",
+  ];
+  await change(directory, packaged, portableTest);
+  const base = await change(directory, [test], macOSTest);
+  const head = await change(directory, ["bridge/ghidra/ReaGhidraBridge.java"]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    testSelection: { mode: "selected", files: [test, ...packaged].sort() },
+  });
+});
+
+it.each([
+  "src/cli/cliResultOutput.ts",
+  "tests/acceptance/inesContainer.test.ts",
+  "src/domain/inesContainer.ts",
+  "tests/conformance/native/dispatch.swift",
+  ".github/workflows/ci.yml",
+])("keeps Apple formats when a Ghidra change also touches %s", async (path) => {
+  const { directory, base } = await fixture();
+  await change(
+    directory,
+    ["tests/boundary/cli/ghidraJavaDoctor.test.ts"],
+    macOSTest,
+  );
+  const head = await change(directory, [
+    "src/ghidra/GhidraJavaOptions.ts",
+    path,
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleSuites: ["tests", "formats"],
+  });
+});
 
 it.for([
   [[macOSTest], true],
@@ -909,6 +1136,9 @@ it.for([
 
 async function confirmWindowsCandidates(directory: string) {
   const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const checkout = z
+    .string()
+    .parse(/^test_windows_checkout=(.*)$/mu.exec(outputs)?.[1]);
   const candidates =
     /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1] ?? "";
   const confirmed = await execFileAsync(
@@ -929,11 +1159,36 @@ async function confirmWindowsCandidates(directory: string) {
   );
   return {
     candidates: parseTestSelection(candidates),
+    checkout: checkout && z.string().parse(JSON.parse(checkout)),
     confirmed: parseTestSelection(
       confirmed.stdout.trim().slice("selection=".length),
     ),
   };
 }
+
+it("uses the same checked-out test for selection and platform gates", async () => {
+  const { directory } = await fixture();
+  const source = "src/example/Probe.ts";
+  const test = "tests/boundary/filesystem/probe.test.ts";
+  const base = await change(directory, [source]);
+  const head = await change(directory, [test], portableTest);
+  await change(directory, [test], macOSTest);
+  const repository = gitRepository(directory);
+  const revisions: string[] = [];
+  const plan = planChanges(
+    { event: "pull_request", base, head, full: false, skipFull: false },
+    {
+      ...repository,
+      readFiles(revision, paths) {
+        if (paths.includes(test)) revisions.push(revision);
+        return repository.readFiles(revision, paths);
+      },
+    },
+  );
+  expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
+  expect(plan.appleTestFiles).toEqual([test]);
+  expect(revisions).toEqual(["HEAD", head]);
+});
 
 it("selects only affected Windows candidates from a mixed test plan", async () => {
   const { directory } = await fixture();
@@ -962,6 +1217,7 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
   expect(await confirmWindowsCandidates(directory)).toMatchObject({
     candidates: { mode: "selected", files: [portable, windows], shards: 1 },
+    checkout: ["!/**/*.test.ts", "/" + portable, "/" + windows].join("\n"),
     confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
 });
@@ -1019,6 +1275,8 @@ const windowsOnlyTest =
 it("retains affected Windows tests alongside package verification", async () => {
   const { directory } = await fixture();
   const windows = "tests/boundary/filesystem/windowsProbe.test.ts";
+  const curated = "src/process/WindowsBatchCommand.test.ts";
+  await change(directory, [curated], portableTest);
   const base = await change(directory, [".nvmrc"], "24.22.0\n");
   await change(directory, [".nvmrc"], "24.22.1\n");
   const head = await change(
@@ -1029,12 +1287,146 @@ it("retains affected Windows tests alongside package verification", async () => 
 
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: true,
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
     testSelection: { mode: "full" },
     windowsTestFiles: [windows],
   });
-  expect(await confirmWindowsCandidates(directory)).toMatchObject({
-    confirmed: { mode: "selected", files: [windows], shards: 1 },
+  const { checkout, confirmed } = await confirmWindowsCandidates(directory);
+  expect(confirmed).toMatchObject({
+    mode: "selected",
+    files: [windows],
+    shards: 1,
   });
+  expect(checkout.split("\n")).toEqual(
+    expect.arrayContaining(["/" + curated, "/" + windows]),
+  );
+});
+
+it("keeps installed packages, the Windows compiler and affected tests on selected test-only PRs", async () => {
+  const { directory, base } = await fixture();
+  const path = "src/windows/WindowsOwnedProcess.test.ts";
+  const head = await change(directory, [path], portableTest + windowsOnlyTest);
+  const suites = ["capabilities", "package", "typecheck"];
+  const plan = await runPlanScript(directory, base, head);
+  expect(plan).toMatchObject({
+    runtime: true,
+    package: true,
+    testSelection: { mode: "selected", files: [path] },
+    windowsTestFiles: [path],
+    windowsSuites: suites,
+  });
+  expect(plan.matrix).toEqual({
+    include: [{ os: "ubuntu-latest", platform: "linux", architecture: "x64" }],
+  });
+  const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  expect(outputs).toContain(`windows_suites=${JSON.stringify(suites)}\n`);
+  expect(outputs).toContain(`matrix=${JSON.stringify(plan.matrix)}\n`);
+  const full = await classify(directory, base, head, "pull_request", true);
+  expect(full.windowsSuites).toEqual([
+    "capabilities",
+    "package",
+    "portable",
+    "typecheck",
+  ]);
+  expect(full.matrix).toHaveProperty("include.length", 4);
+});
+
+it("keeps native test phases and installed packages when selected tests change with their helpers", async () => {
+  const { directory } = await fixture();
+  const test = "src/windows/WindowsOwnedProcess.test.ts";
+  const helper = "tests/support/probe.ts";
+  const input = "tests/fixtures/probe/input.ts";
+  const owned = "tests/fixtures/ines.ts";
+  const base = await change(directory, [owned], "export const ines = false;");
+  await change(directory, [input], "export const probe = true;");
+  await change(
+    directory,
+    [helper],
+    'import "../fixtures/probe/input.js";\nimport "../fixtures/ines.js";',
+  );
+  const head = await change(
+    directory,
+    [test],
+    'import "../../tests/support/probe.js";\n' + windowsOnlyTest + macOSTest,
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    package: true,
+    matrix: { include: [{ platform: "linux", architecture: "x64" }] },
+    testSelection: { mode: "selected", files: [test] },
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    windowsTestFiles: [test],
+    windowsSuites: ["capabilities", "package", "typecheck"],
+    advertisedSchemaChecks: false,
+  });
+  const mixed = await change(directory, [owned], "export const ines = true;");
+  expect(await classify(directory, base, mixed)).toMatchObject({
+    testSelection: { mode: "selected", files: [test] },
+    appleSuites: ["tests", "formats"],
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    advertisedSchemaChecks: true,
+  });
+});
+
+it("does not credit an unrelated package test for an untraced support helper", async () => {
+  const { directory, base } = await fixture();
+  const helper = "tests/support/unrelated.ts";
+  await change(directory, [helper], "export const value = 1;");
+  const head = await change(
+    directory,
+    ["src/windows/WindowsOwnedProcess.test.ts"],
+    macOSTest,
+  );
+  expect(await classify(directory, base, head)).toMatchObject({
+    testSelection: {
+      mode: "full",
+      reason: `Input is not traced to tests: ${helper}`,
+    },
+    appleSuites: ["tests", "formats"],
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    advertisedSchemaChecks: true,
+  });
+});
+
+it("retains all package hosts on mixed, removed and host-specific test inputs", async () => {
+  const { directory } = await fixture();
+  const base = await change(
+    directory,
+    ["tests/boundary/filesystem/ciTestProjects.test.ts"],
+    portableTest,
+  );
+  const path = "src/windows/WindowsOwnedProcess.test.ts";
+  await change(directory, [path], portableTest);
+  const ci = stepRuns.parse(await workflowFile("ci.yml"));
+  const hostTests = (ci.jobs["package-e2e"]?.steps ?? [])
+    .flatMap((step) => step.run?.split(/\s+/) ?? [])
+    .filter((token) => token.endsWith(".test.ts"));
+  expect(hostTests.length).toBeGreaterThan(0);
+  const checkHosts = async (from: string, head: string) => {
+    const plan = await classify(directory, from, head);
+    expect(plan.windowsSuites).toEqual([
+      "capabilities",
+      "package",
+      "portable",
+      "typecheck",
+    ]);
+    expect(plan.matrix).toHaveProperty("include.length", 3);
+    return plan;
+  };
+  for (const test of hostTests) {
+    const previous = await change(directory, [test], portableTest);
+    await checkHosts(base, previous);
+    await rm(join(directory, test));
+    await commit(directory);
+  }
+  const mixed = await change(directory, ["README.md"]);
+  await checkHosts(base, mixed);
+  await rename(
+    join(directory, path),
+    join(directory, "src/windows/moved.test.ts"),
+  );
+  const renamed = await checkHosts(mixed, await commit(directory));
+  expect(renamed.testSelection).toMatchObject({ mode: "selected" });
 });
 
 it("queues changed Windows-gated tests when the portable suite uses a full plan", async () => {
@@ -1054,6 +1446,7 @@ it("queues changed Windows-gated tests when the portable suite uses a full plan"
 
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: false,
+    windowsSuites: ["capabilities"],
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
     windowsTestFiles: [windows],
   });
@@ -1089,6 +1482,7 @@ it.for([
     });
     expect(await confirmWindowsCandidates(directory)).toMatchObject({
       candidates: { mode: "full" },
+      checkout: "",
       confirmed:
         expected === "full"
           ? {
@@ -1100,7 +1494,63 @@ it.for([
   },
 );
 
-it("uses selected Apple tests only for fast test-only pull requests", async () => {
+it("focuses Nix checks while keeping direct Apple and package coverage", async () => {
+  const { directory } = await fixture();
+  const owners = [
+    "tests/boundary/filesystem/ciBuildArchives.test.ts",
+    "tests/boundary/filesystem/nixRegistration.test.ts",
+    "tests/boundary/filesystem/nixToolchain.test.ts",
+    "tests/boundary/filesystem/nixWorkflow.test.ts",
+  ];
+  const reader = "tests/evaluation/installation.test.ts";
+  await change(directory, [".github/workflows/nix.yml", ...owners]);
+  const base = await change(
+    directory,
+    [reader],
+    'readFile("docs/getting-started/installation.md");\n' + macOSTest,
+  );
+  const head = await change(directory, [
+    "nix/test-home-manager.nix",
+    "CONTRIBUTING.md",
+    "docs/getting-started/installation.md",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
+    apple: true,
+    appleTestFiles: [reader],
+    appleSuites: ["selected"],
+    testSelection: { mode: "selected", files: [...owners, reader] },
+  });
+  expect(await classify(directory, base, head, "push")).toMatchObject({
+    runtime: true,
+  });
+  const direct = await change(directory, [
+    "tests/boundary/filesystem/inesArtifact.test.ts",
+  ]);
+  expect(await classify(directory, base, direct)).toMatchObject({
+    runtime: false,
+    apple: true,
+    appleTestFiles: [],
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected" },
+  });
+  const packaged = await change(directory, [
+    "tests/boundary/mcp/packageCatalogVerification.test.ts",
+  ]);
+  expect(await classify(directory, base, packaged)).toMatchObject({
+    runtime: true,
+    package: true,
+  });
+  await git(directory, ["rm", "--", "nix/test-home-manager.nix"]);
+  const removed = await commitIndex(directory);
+  expect(await classify(directory, packaged, removed)).toMatchObject({
+    runtime: true,
+    testSelection: { mode: "full" },
+  });
+});
+
+it("keeps test-only Apple selection off runtime changes and full PRs", async () => {
   const { directory, base } = await fixture();
   const test = "tests/boundary/filesystem/inesArtifact.test.ts";
   const source = "src/domain/inesContainer.ts";
@@ -1327,7 +1777,9 @@ it("runs the full portable suite for shared JSON sizing changes", async () => {
   });
 });
 
-it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
+it("selects the tests a pull request affects and runs everything when it cannot decide", async ({
+  onTestFinished,
+}) => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
@@ -1350,6 +1802,10 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   );
   await write("tests/boundary/evm/cli.test.ts", "// spawns the built CLI\n");
   await write(
+    "tests/boundary/filesystem/example.test.ts",
+    imports("../../../src/evm/Example.js"),
+  );
+  await write(
     "tests/conformance/named.test.ts",
     'readFileSync("src/evm/Example.ts");\n',
   );
@@ -1366,6 +1822,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   const selected = [
     "src/evm/Example.test.ts",
     "tests/boundary/evm/cli.test.ts",
+    "tests/boundary/filesystem/example.test.ts",
     "tests/composition/helped.test.ts",
     "tests/conformance/named.test.ts",
   ];
@@ -1375,8 +1832,29 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
   const output = await readFile(join(directory, "scope-output"), "utf8");
   expect(output).toContain("test_mode=selected\n");
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-mixed-checkout-", onTestFinished),
+      ["/*", shardCheckout(output)].join("\n"),
+      [
+        ...selected,
+        "tests/boundary/mcp/adbDeviceProperties.test.ts",
+        "src/adb/AdbCommand.test.ts",
+        "src/domain/unrelated.test.ts",
+        "tests/acceptance/unrelated.test.ts",
+      ],
+    ),
+  ).toEqual(selected.toSorted());
+  expect(output).toContain("test_source_checkout=\n");
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
+  expect(output).toContain("test_x64_checkout=\n");
+  const checkout = JSON.stringify(
+    ["!/src/*/", "!/tests/*/", ...selected.map((path) => `/${path}`)].join(
+      "\n",
+    ),
+  );
+  expect(output).toContain(`test_report_checkout=${checkout}\n`);
 
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -1384,6 +1862,9 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     testSelection: { version: 3, mode: "full" },
     testShards: expect.arrayContaining(["12/12"]),
   });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    "test_x64_checkout=\n",
+  );
   expect(await classify(directory, base, head, "push")).toMatchObject({
     tier: "fast",
     testSelection: { mode: "full" },
@@ -1422,6 +1903,33 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
+});
+
+it("keeps shard and report checkouts broad for symlinks and sparse pattern characters", async () => {
+  const { directory, base } = await fixture();
+  const source = join(directory, ".git", "target");
+  await writeFile(source, "provider.ts");
+  const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+  let parent = base;
+  for (const [mode, path] of [
+    ["120000", "tests/composition/link.test.ts"],
+    ["100644", "tests/composition/[item].test.ts"],
+  ] as const) {
+    await git(directory, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `${mode},${blob},${path}`,
+    ]);
+    const head = await commitIndex(directory);
+    expect(await runPlanScript(directory, parent, head)).toMatchObject({
+      testSelection: { mode: "selected", files: [path] },
+    });
+    const output = await readFile(join(directory, "scope-output"), "utf8");
+    expect(output).toContain("test_report_checkout=\n");
+    expect(output).toContain("test_shard_checkout=\n");
+    parent = head;
+  }
 });
 
 it("records an over-cap prediction separately and shards a smaller change", async () => {
@@ -1488,10 +1996,40 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     expectedShadow,
   );
   const capped = await commitTests(many.slice(0, 101), "// edited\n");
-  expect(await classify(directory, wide, capped)).toMatchObject({
+  expect(await runPlanScript(directory, wide, capped)).toMatchObject({
+    package: false,
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
   });
+  const sourceOutput = await readFile(join(directory, "scope-output"), "utf8");
+  expect(sourceOutput).toContain("test_source_checkout=\n");
+  expect(shardCheckout(sourceOutput).split("\n")).toEqual([
+    "!/**/*.test.ts",
+    ...many
+      .slice(0, 101)
+      .toSorted()
+      .map((file) => "/" + file),
+  ]);
+  for (const [count, shards] of [
+    [100, ["1/1"]],
+    [101, ["1/2", "2/2"]],
+    [400, ["1/4", "2/4", "3/4", "4/4"]],
+  ] as const) {
+    const paths = [
+      "src/windows/WindowsOwnedProcess.test.ts",
+      ...many.slice(0, count - 1),
+    ];
+    const head = await commitTests(paths, portableTest);
+    expect(await classify(directory, capped, head)).toMatchObject({
+      package: true,
+      testSelection: {
+        mode: "selected",
+        files: paths.toSorted(),
+        shards: shards.length,
+      },
+      testShards: shards,
+    });
+  }
 });
 
 it("routes license inventories to docs checks and keeps blame-ignore edits formatting-only", async () => {
@@ -1652,6 +2190,57 @@ it.each(reverseToolsInputs)(
     });
   },
 );
+
+it("keeps the mutation checker and both suites in the same checkout as their preflight", async ({
+  onTestFinished,
+}) => {
+  const checkout = async (filename: string, name: string) => {
+    const { jobs } = stepRuns.parse(await workflowFile(filename));
+    return jobs[name]?.steps?.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+  };
+  const sweep = await checkout("mutation.yml", "mutation");
+  expect(await checkout("ci.yml", "reverse-tools-quality")).toEqual(sweep);
+  expect(sweep?.["sparse-checkout-cone-mode"]).toBe(false);
+  const inputs = [
+    ...reverseToolsInputs,
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    ".github/actions/npm-cache/action.yml",
+    ".github/actions/portable-build-cache/action.yml",
+    "stryker.config.mjs",
+    "stryker.semantics.config.mjs",
+    "vitest.reverse-tools.config.ts",
+    "vitest.reverse-tools-semantics.config.ts",
+    "tsconfig.reverse-tools-mutation.json",
+    "scripts/prepare-reverse-tools-mutation.mjs",
+    "scripts/verify/mutation-target-tsconfig.mjs",
+    "scripts/lib/reverse-tools-mutation-targets.mjs",
+    "tests/boundary/providers/gdbTestHelpers.ts",
+    "tests/fixtures/debuggerMcp.ts",
+    "website/README.md",
+    "website/public/assets/licenses/dinosaur.txt",
+  ];
+  const root = await createTestTempDirectory(
+    "rea-mutation-inputs-",
+    onTestFinished,
+  );
+  const rules = z.string().parse(sweep?.["sparse-checkout"]);
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/notes.json",
+    "website/public/assets/preview.mp4",
+    "src/application/unrelated.test.ts",
+    "src/process/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "tests/boundary/providers/unrelated.test.ts",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
 
 it("retains complete checks when implementation is renamed into documentation", async () => {
   const { directory, base } = await fixture();
@@ -2027,7 +2616,7 @@ it("retains native Inspector verification on every documented package host", asy
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
-    ({ run }) => run === "node --run verify:package",
+    ({ run }) => run === packageVerificationCommand,
   );
   expect(verifyPackage).toBeGreaterThanOrEqual(0);
   expect(packageSteps[verifyPackage]?.if).toBeUndefined();
@@ -2049,7 +2638,7 @@ it("retains native Inspector verification on every documented package host", asy
   });
   const windowsSteps = workflow.jobs["windows-curated"].steps;
   const windowsBuild = windowsSteps.findIndex(
-    (step) => step.run === "npm run build:cached",
+    (step) => step.run === "node --run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
@@ -3317,7 +3906,7 @@ const scopesSchema = z.object({
 const loadScopes = async () =>
   scopesSchema.parse(
     await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     ),
   );
 
@@ -3326,7 +3915,7 @@ const stepRuns = z.object({
   jobs: z.record(
     z.string(),
     z.object({
-      steps: z.array(z.object({ run: z.string().optional() })).optional(),
+      steps: stepsSchema.optional(),
     }),
   ),
 });
@@ -3463,10 +4052,7 @@ it("runs JVM source verification when the retained MCP summary owner changes", a
 it("owns every explicit native-host test path with the lane that runs it", async () => {
   const { CI_LANES } = await loadScopes();
   const ci = stepRuns.parse(await workflowFile("ci.yml"));
-  const listed = (job: string) =>
-    (ci.jobs[job]?.steps ?? [])
-      .flatMap((step) => step.run?.split(/\s+/) ?? [])
-      .filter((token) => token.endsWith(".test.ts"));
+  const listed = (job: string) => workflowTestPaths(ci.jobs[job]?.steps ?? []);
   const { requiredAppleTests } = z
     .object({ requiredAppleTests: z.array(z.string()) })
     .parse(

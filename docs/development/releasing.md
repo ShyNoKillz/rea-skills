@@ -20,9 +20,12 @@ records authorization for that candidate, then publishes to npm. The public
 GitHub release and final tag are created only after the npm checks pass. MCP
 Registry publication follows GitHub. Every step uses the same reviewed commit.
 After qualification, a separate runner with read-only repository/actions
-permissions restores the retained tarball and verifier runtime. It installs
-that exact archive into an empty prefix, then exercises CLI help/discovery and
-the real stdio MCP catalog/session contract. Installation finishes before the
+permissions restores the retained tarball and verifier runtime. This runner
+and the published-package verifier use the same sparse checkout. They keep
+the source, scripts and install inputs and skip the docs, website and Vitest
+suites. The rehearsal runner installs that exact archive into an empty
+prefix, then exercises CLI help/discovery and the real stdio MCP
+catalog/session contract. Installation finishes before the
 protocol deadline begins, with dependency lifecycle scripts disabled. The npm
 publisher downloads the original qualified archive and manifest, validates their
 source/run/attempt,
@@ -35,6 +38,12 @@ Pinned Node/npm, Actions and the runner remain trusted toolchain inputs. Neither
 job rebuilds or repacks the archive.
 This rehearsal checks package consumption on the Linux release runner;
 qualification retains its broader native-host and real-provider checks.
+
+The npm publisher checks out only its package metadata, configuration and
+built-in validation scripts. MCP publication keeps its metadata checker and
+local action. Recovery loads the current action separately from the verified
+release's `server.json`. Keep these sparse selections aligned with their script
+imports when changing publication helpers.
 
 Before publishing, npm lookup failures and malformed metadata stop the job.
 An existing version must match the qualified tarball's SHA-512 and intended
@@ -198,6 +207,10 @@ and `BEGIN_COMMIT_OVERRIDE` needs the merged PR body. Skipped file lists remain
 unknown rather than being reported as empty. The controller sizes commit search
 from the complete selected Git history, and a missing known release boundary
 fails before proposal creation.
+
+On pushes to main, the proposal job fetches every commit and only the current
+tree. Keep the local commit count independent of paths. Reading older trees
+would require another fetch after checkout has removed its credentials.
 
 History-page reads retry GitHub's canonical internal GraphQL response error within
 the existing five-retry budget and exponential backoff. Each retry uses the same
