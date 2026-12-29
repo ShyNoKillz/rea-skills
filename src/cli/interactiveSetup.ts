@@ -28,7 +28,7 @@ import {
   readySetupClients,
   type SetupNextStep,
 } from "../application/SetupNextStep.js";
-import { invokingPackageRunner } from "../application/ClientRegistrationIdentity.js";
+import { cliInvocation } from "../application/ClientRegistrationIdentity.js";
 
 const promptStreams = {
   input: process.stdin,
@@ -150,10 +150,13 @@ export const renderSetupPlan = (
   closing: string,
 ): void => {
   intro("REA setup plan", promptStreams);
-  renderPreflight(actions);
-  if (remediation !== undefined) {
+  if (actions.length > 0) renderPreflight(actions);
+  const note =
+    remediation ??
+    (actions.length === 0 ? "Nothing needs to change." : undefined);
+  if (note !== undefined) {
     writeLine("│");
-    writeLine(`│  ${remediation}`);
+    writeLine(`│  ${note}`);
   }
   outro(closing, promptStreams);
 };
@@ -179,7 +182,7 @@ export const renderInteractiveSetupResult = (
   for (const resource of result.cleanup?.resources ?? [])
     writeLine(`   Pending cleanup: ${resource}`);
   outro(
-    `Run \`${cliInvocation(environment)} doctor\` for the remaining checks.`,
+    `Run \`${cliInvocation(environment, HOST_PLATFORM.platform)} doctor\` for the remaining checks.`,
     promptStreams,
   );
 };
@@ -317,6 +320,24 @@ const renderDetectedSummary = (states: readonly SetupClientState[]): void => {
       ? "◆  No agents detected. Choose any supported agent below."
       : `◆  Detected: ${humanList(detected.map(({ client }) => clientDisplayName(client.name)))}`,
   );
+  renderClientsNeedingAttention(states, []);
+};
+
+const renderClientsNeedingAttention = (
+  states: readonly SetupClientState[],
+  readyClients: readonly string[],
+): boolean => {
+  let needed = false;
+  for (const { client, remediation } of states) {
+    if (remediation === undefined || readyClients.includes(client.name))
+      continue;
+    needed = true;
+    writeLine("│");
+    writeLine(
+      `!  ${clientDisplayName(client.name)} can't use REA yet: ${remediation.trim().replaceAll("\n", "\n   ")}`,
+    );
+  }
+  return needed;
 };
 
 const renderKeyboardHelp = (accessible: boolean): void => {
@@ -326,11 +347,6 @@ const renderKeyboardHelp = (accessible: boolean): void => {
       ? "│  Keys: Enter answer · Ctrl-C cancel"
       : "│  Keys: ↑/↓ navigate · Space toggle · Enter confirm · Ctrl-C cancel",
   );
-};
-
-const cliInvocation = (environment: Readonly<NodeJS.ProcessEnv>): string => {
-  const runner = invokingPackageRunner(environment, HOST_PLATFORM.platform);
-  return runner === undefined ? "rea" : `${runner} rea-agents`;
 };
 
 const renderReadyCapabilities = (
@@ -344,6 +360,10 @@ const renderReadyCapabilities = (
       ? `│  Agents that can use REA: ${humanList(readyClients.map(clientDisplayName))}`
       : "│  No AI agent is connected to REA yet.",
   );
+  if (renderClientsNeedingAttention(result.clientStates, readyClients))
+    writeLine(
+      "│  After fixing that, run setup again. You can ask your agent to help.",
+    );
   const providers = readyProviders(result);
   if (providers.length > 0)
     writeLine(`│  Deep analysis: ${humanList(providers)}`);
@@ -363,7 +383,7 @@ const readyNextStep = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): string =>
   nextStep.action === "connect_client"
-    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment)} setup\` again, make sure your agent is selected, then press Enter.`
+    ? `Next: to use REA from your AI agent, run \`${cliInvocation(environment, HOST_PLATFORM.platform)} setup\` again, make sure your agent is selected, then press Enter.`
     : `Next: ${nextStep.message}`;
 
 const readyProviders = (result: SetupResult): readonly string[] =>

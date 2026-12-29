@@ -79,7 +79,10 @@ describe("setup workflow", () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
     host.skill = "unchanged";
-    const result = await runSetup(options(false), host);
+    const result = await runSetup(
+      { ...options(false), installSkill: true },
+      host,
+    );
     expect(result.status).toBe("ready");
     expect(result.plannedActions).toEqual([]);
     expect(result.appliedActions).toEqual([]);
@@ -139,7 +142,9 @@ describe("setup workflow", () => {
     );
 
     expect(result.status).toBe("needs_human");
-    expect(result.remediation).toBe("Codex: Repair the existing TOML.");
+    expect(result.remediation).toBe(
+      "Codex: Repair the existing TOML. Setup made no changes.",
+    );
     expect(host.hopperInstalls).toBe(0);
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
@@ -171,7 +176,7 @@ describe("setup workflow", () => {
 
     expect(result.status).toBe("needs_human");
     expect(result.remediation).toBe(
-      "Claude Desktop: Repair the existing JSON.",
+      "Claude Desktop: Repair the existing JSON. Setup made no changes.",
     );
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
@@ -548,12 +553,15 @@ describe("setup workflow action selection", () => {
 
     const result = await runSetup(options(true), host);
 
-    expect(result.status).toBe("ready");
+    expect(result.status).toBe("needs_confirmation");
     expect(result.plannedActions).toEqual([]);
     expect(host.configurations).toBe(0);
     expect(result.clientStates).toMatchObject([
       { client: { name: "codex" }, configured: false },
     ]);
+    expect(result.remediation).toBe(
+      "No AI agent was selected, so nothing was changed. Setup found Codex, but the settings there need attention first. To see why, run `npx rea-agents@latest setup --client codex --dry-run`.",
+    );
   });
 
   it("uses a Windows-safe executable command for an explicit client", async () => {
