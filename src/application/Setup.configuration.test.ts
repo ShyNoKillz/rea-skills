@@ -14,7 +14,7 @@ import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
 import type { DoctorReport } from "./Doctor.js";
 import type { SetupConfirmation } from "./SetupTypes.js";
-import type { MsixPackageView } from "./MsixPackageStorage.js";
+import type { MsixPackageView } from "../filesystem/MsixPackageStorage.js";
 import {
   registrationWriteBlocker,
   supportedClients,
@@ -531,7 +531,48 @@ describe("setup workflow action selection", () => {
     expect(host.configurations).toBe(1);
     expect(result.clientStates).toMatchObject([
       { client: { name: "codex" }, detected: false, status: "missing" },
-      { client: { name: "cursor" }, detected: false, status: "missing" },
+    ]);
+  });
+
+  it.each([false, true])(
+    "tells someone who used sudo whose agents change (dry run: %s)",
+    async (dryRun) => {
+      const host = new FakeSetupHost();
+      host.hopper = "/Applications/Hopper";
+      host.elevatedSetupNotice = "Setup was started with sudo.";
+      host.clients = [codexClient()];
+
+      const result = await runSetup(
+        { ...options(true), clientIds: ["codex"], dryRun },
+        host,
+      );
+
+      expect(result.status).toBe(dryRun ? "planned" : "ready");
+      expect(result.notice).toBe("Setup was started with sudo.");
+    },
+  );
+
+  it("reports an agent the person chose even when setup stops", async () => {
+    const host = new FakeSetupHost();
+    host.availableClients = [codexClient(), cursorClient()];
+    host.clientInspections.set("codex", {
+      status: "invalid",
+      remediation: "Repair the Codex configuration.",
+    });
+
+    const result = await runSetup(
+      { ...options(false), structured: false },
+      host,
+      async () => ({
+        approved: false,
+        selectedActionIds: ["configure_client:codex"],
+      }),
+    );
+
+    expect(result.plannedActions).toEqual([]);
+    expect(result.remediation).toContain("Repair the Codex configuration.");
+    expect(result.clientStates).toMatchObject([
+      { client: { name: "codex" }, detected: false },
     ]);
   });
 

@@ -92,11 +92,19 @@ build. Otherwise setup changes nothing, even with `--yes`. It returns `needs_con
 agents it found, and `remediation` gives the command that applies that plan. An
 agent running setup for you should show you the plan before it runs that command.
 
-Setup writes prompts and progress to stderr. Use `--accessible` for
-sequential yes/no prompts or `NO_COLOR=1` to turn off color. Redirecting any
-standard stream disables implicit interactive setup. A dry run reports
-`planned` and a declined or cancelled plan reports `cancelled`, both with
-exit code 0. A required approval that was never given reports
+Run setup without `sudo`. With `sudo`, it runs as the administrator account
+and usually doesn't set up your own agents. Setup tells you when this happens. A structured
+result has the same message in `notice`.
+
+`clientStates` lists the agents that setup found, that already have a `rea`
+entry, or that you named. See the [list of supported agents](#supported-agents).
+
+Setup writes prompts and progress to stderr. Use `--accessible` for sequential
+yes/no prompts or `NO_COLOR=1` to turn off color. These prompts ask about the
+agents setup found first, and about the others only if you want one.
+Redirecting any standard stream disables implicit interactive setup. A dry run
+reports `planned` and a declined or cancelled plan reports `cancelled`, both
+with exit code 0. A required approval that was never given reports
 `needs_confirmation` and exits 1.
 
 ### Skill destinations
@@ -130,6 +138,10 @@ recovery, check the named files and backups before retrying.
 Run `npx rea-agents doctor` after `npx rea-agents setup`. If you installed
 the `rea` command, run `rea doctor`. Doctor checks your installation
 without changing it. You can also ask your agent to run the check.
+
+In a terminal, doctor prints a short summary: which agents can use REA, what
+needs attention, and the command to run next. Add `--json` for the full report.
+Piped output always contains the full report.
 
 | What to check                      | Command                                                  |
 | ---------------------------------- | -------------------------------------------------------- |
@@ -218,6 +230,10 @@ Review the setup plan before approving it. Use `rea update` for an npm or Bun
 global installation. For other installations, follow
 [the update instructions for your installation](#update-the-owning-installation).
 
+In a terminal, uninstall lists what it will remove and asks first. Add `--yes`
+to skip the question. It doesn't ask when the input or output is not a
+terminal, or with `--json` or another output option.
+
 - Run `rea uninstall` to remove REA-owned user registrations and managed skills.
 - Run `rea uninstall --project DIR` to remove REA-owned registrations from
   supported project files in that directory. This keeps user registrations,
@@ -281,6 +297,9 @@ Updates leave dependency lifecycle scripts disabled. Check the
 `optionalProviderReadiness` result if you use Frida. It reports whether the
 binding loads under Node.js. Follow the diagnostic if it fails, or reinstall
 with optional dependencies if the package is absent.
+
+In a terminal, update prints a short summary with the next step. Use
+`rea update --json`, or pipe the output, for the full result.
 
 Update may return a maintenance plan for existing registrations and skills.
 Run the scoped setup command it reports, review the plan, and restart the
